@@ -1,16 +1,42 @@
+
 class TaskPlanner:
 
     def plan(self, understanding, user_command=""):
-        
-        plan = []
 
         actions = understanding.get("actions", [])
+
+        if not actions:
+            return []
+
+        # Combine research steps into one research operation.
+        research_keywords = [
+            "research",
+            "investigate",
+            "brainstorm",
+            "find examples",
+            "explain",
+            "study",
+            "explore",
+            "learn about"
+        ]
+
+        if any(
+            any(word in action.lower() for word in research_keywords)
+            for action in actions
+        ):
+            return [{
+                "step": 1,
+                "action": "research_topic",
+                "description": understanding.get("goal", user_command),
+                "command": user_command,
+                "status": "pending"
+            }]
+
+        plan = []
 
         for action_text in actions:
 
             text = action_text.lower()
-
-                        # Identify the correct action
 
             if any(word in text for word in [
                 "publish", "upload", "share publicly"
@@ -27,15 +53,10 @@ class TaskPlanner:
             ]):
                 action_id = "edit_linkedin_draft"
 
-            elif any(word in text for word in [
+            elif "linkedin" in text and any(word in text for word in [
                 "generate", "create", "write", "compose", "draft"
             ]):
                 action_id = "create_linkedin_draft"
-
-            elif any(word in text for word in [
-                "research", "investigate", "brainstorm"
-            ]):
-                action_id = "research_topic"
 
             elif any(word in text for word in [
                 "format", "structure", "organize"
@@ -44,13 +65,13 @@ class TaskPlanner:
 
             else:
                 action_id = "unknown_action"
-            # Add action to the execution plan
+
             plan.append({
-            "step": len(plan) + 1,
-            "action": action_id,
-            "description": action_text,
-            "command": user_command,
-            "status": "pending"
-                })
+                "step": len(plan) + 1,
+                "action": action_id,
+                "description": action_text,
+                "command": user_command,
+                "status": "pending"
+            })
 
         return plan

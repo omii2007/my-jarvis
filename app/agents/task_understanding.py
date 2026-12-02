@@ -173,7 +173,7 @@ Actions: Review and improve the LinkedIn draft.
                     )
                 ]
 
-           
+
             # Deterministic handling of LinkedIn draft commands.
             is_linkedin_draft_request = (
                 "linkedin" in command_lower
@@ -187,18 +187,19 @@ Actions: Review and improve the LinkedIn draft.
 
                 understanding["intent"] = "task"
 
+                # Review takes priority over improvement.
                 if any(word in command_lower for word in [
-                    "improve", "edit", "refine", "rewrite"
-                ]):
-                    understanding["actions"] = [
-                        "Improve the latest LinkedIn draft"
-                    ]
-
-                elif any(word in command_lower for word in [
                     "review", "check", "analyze", "evaluate"
                 ]):
                     understanding["actions"] = [
                         "Review the latest LinkedIn draft"
+                    ]
+
+                elif any(word in command_lower for word in [
+                    "improve", "edit", "refine", "rewrite"
+                ]):
+                    understanding["actions"] = [
+                        "Improve the latest LinkedIn draft"
                     ]
 
                 elif publishing_requested:
@@ -212,6 +213,7 @@ Actions: Review and improve the LinkedIn draft.
                     understanding["actions"] = [
                         f"Generate a LinkedIn draft based on: {command}"
                     ]
+
             # Approval is determined by explicit user intent,
             # not by the language model's prediction.
 

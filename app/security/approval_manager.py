@@ -1,19 +1,20 @@
+
 class ApprovalManager:
 
     ACTION_PERMISSIONS = {
         "create_linkedin_draft": False,
         "edit_linkedin_draft": False,
+        "review_linkedin_draft": False,
         "save_draft": False,
         "open_linkedin": False,
         "research_topic": False,
+        "format_linkedin_post": False,
+
         "publish_linkedin_post": True,
         "send_linkedin_message": True,
         "delete_file": True,
         "purchase_item": True,
         "schedule_post": True,
-        "format_linkedin_post": False,
-        "review_linkedin_draft": False,
-        "format_linkedin_post": False,
     }
 
     def requires_approval(self, action):

@@ -2,6 +2,7 @@
 import sys
 import json
 import html
+import threading
 import urllib.request
 import urllib.error
 
@@ -9,21 +10,22 @@ from datetime import datetime
 from pathlib import Path
 
 from PySide6.QtWidgets import (
-    QApplication,
-    QMainWindow,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QTextEdit,
-    QLineEdit,
+    QApplication, QMainWindow, QWidget, QVBoxLayout,
+    QHBoxLayout, QLabel, QPushButton, QTextEdit, QLineEdit,
+    QMessageBox
 )
+
+
 from PySide6.QtCore import Qt, QThread, Signal
 
 from app.agents.task_planner import TaskPlanner
 from app.computer.controller import ComputerController
 from app.linkedin.content_writer import LinkedInContentWriter
+from app.agents.task_understanding import TaskUnderstanding
+from app.agents.task_planner import TaskPlanner
+from app.agents.tool_registry import ToolRegistry
+from app.agents.task_executor import TaskExecutor
+from app.security.approval_manager import ApprovalManager
 
 
 # -----------------------------------------
@@ -69,6 +71,104 @@ class ChatWorker(QThread):
             self.error_occurred.emit(str(error))
 
 
+class TaskWorker(QThread):
+
+    plan_ready = Signal(object)
+    result_ready = Signal(list)
+    error_occurred = Signal(str)
+    cancelled = Signal()
+
+    def __init__(
+        self,
+        understanding,
+        planner,
+        executor,
+        command
+    ):
+        super().__init__()
+
+        self.understanding = understanding
+        self.planner = planner
+        self.executor = executor
+        self.command = command
+
+        self.approved_actions = set()
+        self.approval_event = threading.Event()
+        self.shutdown_event = threading.Event()
+
+        self.shutdown_event = threading.Event()
+
+    def run(self):
+        try:
+            # Understand the command in the background
+            understanding = self.understanding.understand(
+                self.command
+            )
+
+            if understanding["intent"] == "chat":
+                self.plan_ready.emit({
+                    "intent": "chat",
+                    "plan": []
+                })
+                return
+
+            # Create the plan in the background
+            plan = self.planner.plan(
+                understanding,
+                user_command=self.command
+            )
+
+            self.plan_ready.emit({
+                "intent": "task",
+                "plan": plan
+            })
+
+            if not plan:
+                return
+
+            # Identify actions requiring approval
+            protected_actions = [
+                step["action"]
+                for step in plan
+                if self.executor.approval_manager.requires_approval(
+                    step["action"]
+                )
+            ]
+
+            # Wait for the GUI to receive approval
+            if protected_actions:
+
+                while not self.approval_event.wait(timeout=0.2):
+
+                    if self.shutdown_event.is_set():
+                        return
+
+                if self.shutdown_event.is_set():
+                    return
+
+
+                if not set(protected_actions).issubset(
+                    self.approved_actions
+                ):
+                    self.cancelled.emit()
+                    return
+
+            # Execute the task in the background
+            results = self.executor.execute(
+                plan,
+                approved_actions=self.approved_actions,
+                user_command=self.command
+            )
+
+            self.result_ready.emit(results)
+
+        except Exception as error:
+            self.error_occurred.emit(str(error))
+
+    def stop(self):
+        self.shutdown_event.set()
+        self.approval_event.set()
+
 # -----------------------------------------
 # MAIN JARVIS APPLICATION
 # -----------------------------------------
@@ -82,7 +182,16 @@ class JarvisAI(QMainWindow):
         self.setMinimumSize(850, 650)
 
         # Initialize JARVIS modules
+        self.understanding = TaskUnderstanding()
         self.planner = TaskPlanner()
+        self.registry = ToolRegistry()
+        self.approval_manager = ApprovalManager()
+
+        self.executor = TaskExecutor(
+            self.registry,
+            self.approval_manager
+        )
+
         self.computer = ComputerController()
         self.content_writer = LinkedInContentWriter()
 
@@ -101,6 +210,34 @@ class JarvisAI(QMainWindow):
                 )
             }
         ]
+
+
+
+        # Register LinkedIn tools
+
+        self.registry.register(
+            "create_linkedin_draft",
+            self.create_linkedin_draft,
+            "Create a LinkedIn draft"
+        )
+
+        self.registry.register(
+            "edit_linkedin_draft",
+            self.edit_linkedin_draft,
+            "Improve the latest LinkedIn draft"
+        )
+
+        self.registry.register(
+            "research_topic",
+            self.research_topic,
+            "Research and explain a topic"
+        )
+
+        self.registry.register(
+            "review_linkedin_draft",
+            self.review_linkedin_draft,
+            "Review the latest LinkedIn draft"
+        )
 
         self.setup_ui()
 
@@ -219,104 +356,300 @@ class JarvisAI(QMainWindow):
             "Systems online. How can I help you?"
         )
 
+
+    # -------------------------------------
+    # LINKEDIN TOOL METHODS
+    # -------------------------------------
+
+    def call_local_ai(self, messages):
+
+        data = {
+            "model": "qwen2.5:3b",
+            "messages": messages,
+            "stream": False
+        }
+
+        request = urllib.request.Request(
+            "http://localhost:11434/api/chat",
+            data=json.dumps(data).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+
+        with urllib.request.urlopen(request, timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        return result["message"]["content"]
+
+
+    def get_latest_draft(self):
+
+        drafts_folder = Path(__file__).parent / "drafts"
+
+        if not drafts_folder.exists():
+            raise FileNotFoundError("Drafts folder does not exist.")
+
+        draft_files = sorted(
+            [
+                file for file in drafts_folder.glob("linkedin_*.txt")
+                if not file.name.startswith("linkedin_improved_")
+            ],
+            key=lambda file: file.stat().st_mtime,
+            reverse=True
+        )
+
+        for draft_file in draft_files:
+
+            content = draft_file.read_text(encoding="utf-8")
+
+            if not content.strip():
+                continue
+
+            if "POST:" not in content.upper():
+                continue
+
+            if "please provide your latest linkedin draft" in content.lower():
+                continue
+
+            return draft_file, content
+
+        raise FileNotFoundError("No valid LinkedIn draft found.")
+
+
+    def create_linkedin_draft(self, command):
+
+        messages = self.content_writer.build_messages(command)
+
+        content = self.call_local_ai(messages)
+
+        if not content.strip() or "POST:" not in content.upper():
+            raise RuntimeError("Invalid LinkedIn draft generated.")
+
+        drafts_folder = Path(__file__).parent / "drafts"
+        drafts_folder.mkdir(parents=True, exist_ok=True)
+
+        filename = (
+            "linkedin_"
+            + datetime.now().strftime("%Y%m%d_%H%M%S")
+            + ".txt"
+        )
+
+        draft_path = drafts_folder / filename
+        draft_path.write_text(content, encoding="utf-8")
+
+        return f"LinkedIn draft saved: {draft_path}"
+
+
+    def edit_linkedin_draft(self, command):
+
+        draft_file, original_content = self.get_latest_draft()
+
+        messages = self.content_writer.improve_post(original_content)
+
+        improved_content = self.call_local_ai(messages)
+
+        if not improved_content.strip():
+            raise RuntimeError("Improved draft is empty.")
+
+        filename = (
+            "linkedin_improved_"
+            + datetime.now().strftime("%Y%m%d_%H%M%S")
+            + ".txt"
+        )
+
+        improved_path = draft_file.parent / filename
+
+        improved_path.write_text(
+            improved_content,
+            encoding="utf-8"
+        )
+
+        return f"Improved draft saved: {improved_path}"
+
+
+    def review_linkedin_draft(self, command):
+
+        draft_file, original_content = self.get_latest_draft()
+
+        messages = self.content_writer.review_post(original_content)
+
+        review = self.call_local_ai(messages)
+
+        if not review.strip():
+            raise RuntimeError("Review result is empty.")
+
+        return (
+            f"Review completed for {draft_file.name}:\n\n"
+            + review
+        )
+
+    def research_topic(self, command):
+
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are JARVIS, a research assistant. "
+                    "Provide accurate, structured and useful "
+                    "explanations. Never invent facts or sources."
+                )
+            },
+            {
+                "role": "user",
+                "content": command
+            }
+        ]
+
+        research = self.call_local_ai(messages)
+
+        if not research.strip():
+            raise RuntimeError("Research result is empty.")
+
+        return research
+
+
     # -------------------------------------
     # SEND COMMAND
     # -------------------------------------
+
 
     def send_command(self):
 
         command = self.input.text().strip()
 
-        if not command:
-            return
-
-        if self.worker is not None:
+        if not command or self.worker is not None:
             return
 
         self.input.clear()
 
-        safe_command = html.escape(command)
+        self.current_command = command
 
         self.chat.append(
-            f"<br><b style='color:#55b8ff;'>YOU:</b> {safe_command}"
+            f"<br><b style='color:#55b8ff;'>YOU:</b> "
+            + html.escape(command)
         )
 
-        # Save previous conversation before adding this request
-        previous_messages = self.messages[1:].copy()
+        self.set_busy(True, "● JARVIS IS THINKING...")
 
-        # Add current request to conversation history
-        self.messages.append({
-            "role": "user",
-            "content": command
-        })
+        worker = TaskWorker(
+            self.understanding,
+            self.planner,
+            self.executor,
+            command
+        )
 
-        # ---------------------------------
-        # LINKEDIN CONTENT GENERATION
-        # ---------------------------------
+        self.worker = worker
 
-        if self.content_writer.is_content_request(command):
+        worker.plan_ready.connect(self.on_task_plan)
+        worker.result_ready.connect(self.on_task_result)
+        worker.error_occurred.connect(self.on_task_error)
+        worker.cancelled.connect(self.on_task_cancelled)
+        worker.finished.connect(self.on_worker_finished)
 
-            self.is_content_task = True
+        worker.start()
 
-            self.chat.append(
-                "<b style='color:#35df91;'>JARVIS:</b> "
-                "Preparing your LinkedIn content..."
-            )
+    def on_task_plan(self, payload):
 
-            messages_for_ai = self.content_writer.build_messages(
-                command,
-                previous_messages
-            )
-
-            self.start_ai_worker(messages_for_ai)
-            return
-
-        # ---------------------------------
-        # COMPUTER TASK PLANNER
-        # ---------------------------------
-
-        self.is_content_task = False
-
-        steps = self.planner.plan(command)
-
-        if steps:
-
-            self.chat.append(
-                "<br><b style='color:#ffcc55;'>JARVIS PLAN:</b>"
-            )
-
-            for number, step in enumerate(steps, start=1):
-                self.chat.append(
-                    f"{number}. {html.escape(step)}"
-                )
-
-            self.set_busy(True, "● EXECUTING TASK...")
-
-            success, result = self.computer.open_linkedin()
-
-            self.chat.append(
-                "<br><b style='color:#35df91;'>JARVIS:</b> "
-                + html.escape(result)
-            )
+        # Ordinary conversation: send it to Ollama
+        if payload["intent"] == "chat":
 
             self.messages.append({
-                "role": "assistant",
-                "content": result
+                "role": "user",
+                "content": self.current_command
             })
 
-            if success:
-                self.set_busy(False, "● TASK COMPLETED")
-            else:
-                self.set_busy(False, "● TASK FAILED", error=True)
-
+            self.start_ai_worker(self.messages.copy())
             return
 
-        # ---------------------------------
-        # NORMAL AI CHAT
-        # ---------------------------------
+        plan = payload.get("plan", [])
 
-        messages_for_ai = self.messages.copy()
-        self.start_ai_worker(messages_for_ai)
+        if not plan:
+            self.chat.append(
+                "<br><b style='color:#ff6464;'>JARVIS:</b> "
+                "I couldn't identify an action for that request."
+            )
+
+            self.set_busy(False, "● AI BRAIN CONNECTED")
+            return
+
+        self.chat.append(
+            "<br><b style='color:#ffcc55;'>JARVIS PLAN:</b>"
+        )
+
+        for step in plan:
+            self.chat.append(
+                f"<br>{step['step']}. "
+                + html.escape(step["description"])
+            )
+
+        protected_actions = [
+            step["action"]
+            for step in plan
+            if self.approval_manager.requires_approval(
+                step["action"]
+            )
+        ]
+
+        # Ask for approval in the GUI thread
+        if protected_actions:
+
+            action_names = ", ".join(protected_actions)
+
+            reply = QMessageBox.question(
+                self,
+                "JARVIS - Approval Required",
+                f"JARVIS wants permission to perform:\n\n"
+                f"{action_names}\n\n"
+                "Do you approve?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+
+            worker = self.sender()
+
+            if reply == QMessageBox.StandardButton.Yes:
+                worker.approved_actions = set(protected_actions)
+
+            worker.approval_event.set()
+
+        else:
+            self.set_busy(True, "● EXECUTING TASK...")
+
+
+    def on_task_result(self, results):
+        if not results:
+            self.chat.append(
+                "<br><b style='color:#ff6464;'>JARVIS:</b> "
+                "I couldn't identify an executable task."
+            )
+        else:
+            for result in results:
+                safe_result = html.escape(result["message"])
+                self.chat.append(
+                    "<br><b style='color:#35df91;'>JARVIS:</b> "
+                    + safe_result.replace("\n", "<br>")
+                )
+
+        self.set_busy(False, "● TASK COMPLETED")
+
+
+    def on_task_error(self, error):
+        self.chat.append(
+            "<br><b style='color:#ff6464;'>JARVIS ERROR:</b> "
+            + html.escape(error)
+        )
+        self.set_busy(False, "● TASK FAILED", error=True)
+
+    def on_task_cancelled(self):
+
+        self.chat.append(
+            "<br><b style='color:#ff6464;'>JARVIS:</b> "
+            "Action cancelled. Nothing was executed."
+        )
+
+        self.set_busy(False, "● ACTION CANCELLED")
+
 
     # -------------------------------------
     # START AI WORKER
@@ -334,9 +667,9 @@ class JarvisAI(QMainWindow):
 
         self.worker.start()
 
-    # -------------------------------------
-    # AI RESPONSE
-    # -------------------------------------
+        # -------------------------------------
+        # AI RESPONSE
+        # -------------------------------------
 
     def on_response(self, answer):
 
@@ -388,9 +721,9 @@ class JarvisAI(QMainWindow):
         self.is_content_task = False
         self.set_busy(False, "● AI BRAIN CONNECTED")
 
-    # -------------------------------------
-    # ERROR HANDLING
-    # -------------------------------------
+        # -------------------------------------
+        # ERROR HANDLING
+        # -------------------------------------
 
     def on_error(self, error):
 
@@ -409,10 +742,30 @@ class JarvisAI(QMainWindow):
 
     def on_worker_finished(self):
 
-        self.worker = None
-        self.send_button.setEnabled(True)
-        self.input.setEnabled(True)
-        self.input.setFocus()
+        finished_worker = self.sender()
+
+        if self.worker is finished_worker:
+            self.worker = None
+
+        if self.worker is None:
+            self.send_button.setEnabled(True)
+            self.input.setEnabled(True)
+            self.input.setFocus()
+
+    def closeEvent(self, event):
+
+        if self.worker is not None and self.worker.isRunning():
+
+            if isinstance(self.worker, TaskWorker):
+                self.worker.stop()
+
+            self.worker.quit()
+
+            if not self.worker.wait(5000):
+                event.ignore()
+                return
+
+        event.accept()
 
     # -------------------------------------
     # UPDATE STATUS AND CONTROLS

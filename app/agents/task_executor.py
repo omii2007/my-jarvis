@@ -5,7 +5,7 @@ class TaskExecutor:
         self.approval_manager = approval_manager
 
     def execute(self, plan, approved_actions=None, user_command=""):
-    
+
         if approved_actions is None:
             approved_actions = set()
 
@@ -14,6 +14,18 @@ class TaskExecutor:
         for step in plan:
 
             action = step["action"]
+
+            if action == "unknown_action":
+
+                step["status"] = "failed"
+
+                results.append({
+                    "action": action,
+                    "status": "failed",
+                    "message": "Unknown action. Execution blocked."
+                })
+
+                continue
 
             # Check approval
             approved, message = self.approval_manager.check_approval(
@@ -51,8 +63,9 @@ class TaskExecutor:
             # Execute tool
             success, result = self.tool_registry.execute(
                 action,
-                command=user_command
+                command=step.get("command", user_command)
             )
+
             step["status"] = "completed" if success else "failed"
 
             results.append({
