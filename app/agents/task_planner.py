@@ -11,13 +11,17 @@ class TaskPlanner:
         # Combine research steps into one research operation.
         research_keywords = [
             "research",
+            "search",
             "investigate",
             "brainstorm",
             "find examples",
             "explain",
             "study",
             "explore",
-            "learn about"
+            "learn about",
+            "information about",
+            "look up",
+            "find information"
         ]
 
         if any(
@@ -38,7 +42,17 @@ class TaskPlanner:
 
             text = action_text.lower()
 
+            # Application launching
             if any(word in text for word in [
+                "open", "launch", "start"
+            ]) and any(app in text for app in [
+                "notepad", "calculator", "chrome",
+                "vscode", "vs code", "visual studio code",
+                "code editor"
+            ]):
+                action_id = "open_application"
+
+            elif any(word in text for word in [
                 "publish", "upload", "share publicly"
             ]):
                 action_id = "publish_linkedin_post"
@@ -62,6 +76,8 @@ class TaskPlanner:
                 "format", "structure", "organize"
             ]):
                 action_id = "format_linkedin_post"
+                
+            
 
             else:
                 action_id = "unknown_action"

@@ -172,6 +172,36 @@ Actions: Review and improve the LinkedIn draft.
                         ]
                     )
                 ]
+                
+            
+                        # Deterministic handling of application launch commands.
+            application_names = [
+                "notepad",
+                "calculator",
+                "chrome",
+                "vscode",
+                "code editor",
+                "vs code",
+                "visual studio code"
+            ]
+
+            requested_application = next(
+                (
+                    app for app in application_names
+                    if app in command_lower
+                ),
+                None
+            )
+
+            if requested_application and any(
+                word in command_lower
+                for word in ["open", "launch", "start"]
+            ):
+                understanding["intent"] = "task"
+                understanding["platform"] = "computer"
+                understanding["actions"] = [
+                    f"Open {requested_application}"
+                ]
 
 
             # Deterministic handling of LinkedIn draft commands.

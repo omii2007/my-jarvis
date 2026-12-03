@@ -10,6 +10,7 @@ class ApprovalManager:
         "research_topic": False,
         "format_linkedin_post": False,
 
+        "open_application": False,
         "publish_linkedin_post": True,
         "send_linkedin_message": True,
         "delete_file": True,

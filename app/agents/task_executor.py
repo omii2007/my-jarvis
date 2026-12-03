@@ -14,6 +14,9 @@ class TaskExecutor:
         for step in plan:
 
             action = step["action"]
+            
+            print("DEBUG ACTION:", action)
+            print("DEBUG COMMAND:", step.get("command"))
 
             if action == "unknown_action":
 
@@ -59,6 +62,8 @@ class TaskExecutor:
                 })
 
                 continue
+            
+            print("DEBUG REGISTERED TOOL:", self.tool_registry.get_tool(action))
 
             # Execute tool
             success, result = self.tool_registry.execute(

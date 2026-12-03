@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Qt, QThread, Signal
 
-from app.agents.task_planner import TaskPlanner
 from app.computer.controller import ComputerController
 from app.linkedin.content_writer import LinkedInContentWriter
 from app.agents.task_understanding import TaskUnderstanding
@@ -94,8 +93,6 @@ class TaskWorker(QThread):
 
         self.approved_actions = set()
         self.approval_event = threading.Event()
-        self.shutdown_event = threading.Event()
-
         self.shutdown_event = threading.Event()
 
     def run(self):
@@ -211,10 +208,7 @@ class JarvisAI(QMainWindow):
             }
         ]
 
-
-
-        # Register LinkedIn tools
-
+        # Register available tools
         self.registry.register(
             "create_linkedin_draft",
             self.create_linkedin_draft,
@@ -239,8 +233,43 @@ class JarvisAI(QMainWindow):
             "Review the latest LinkedIn draft"
         )
 
+        self.registry.register(
+            "open_application",
+            self.open_application,
+            "Open a Windows application"
+        )
+
         self.setup_ui()
 
+    def open_application(self, command):
+        command_lower = command.lower()
+
+        applications = {
+            "notepad": "notepad",
+            "calculator": "calculator",
+            "chrome": "chrome",
+            "vscode": "vscode",
+            "vs code": "vscode",
+            "code editor": "vscode",
+            "visual studio code": "vscode"
+        }
+
+        for name, application_id in applications.items():
+            if name in command_lower:
+                success, message = self.computer.open_application(
+                    application_id
+                )
+
+                if not success:
+                    raise RuntimeError(message)
+
+                return message
+
+        raise ValueError("I couldn't identify the application to open.")
+
+
+        
+    
     # -------------------------------------
     # USER INTERFACE
     # -------------------------------------
@@ -506,8 +535,9 @@ class JarvisAI(QMainWindow):
             raise RuntimeError("Research result is empty.")
 
         return research
-
-
+    
+    
+    
     # -------------------------------------
     # SEND COMMAND
     # -------------------------------------
@@ -606,13 +636,20 @@ class JarvisAI(QMainWindow):
                 QMessageBox.StandardButton.No
             )
 
-            worker = self.sender()
+            worker = self.worker
+
+            if worker is None or not worker.isRunning():
+                self.chat.append(
+                    "<br><b style='color:#ff6464;'>JARVIS:</b> "
+                    "Task worker is no longer available."
+                )
+                self.set_busy(False, "● TASK STOPPED")
+                return
 
             if reply == QMessageBox.StandardButton.Yes:
                 worker.approved_actions = set(protected_actions)
 
             worker.approval_event.set()
-
         else:
             self.set_busy(True, "● EXECUTING TASK...")
 
