@@ -45,10 +45,18 @@ class TaskPlanner:
             # Application launching
             if any(word in text for word in [
                 "open", "launch", "start"
-            ]) and any(app in text for app in [
-                "notepad", "calculator", "chrome",
-                "vscode", "vs code", "visual studio code",
-                "code editor"
+                       ]) and any(app in text for app in [
+                "notepad",
+                "calculator",
+                "chrome",
+                "vscode",
+                "vs code",
+                "visual studio code",
+                "code editor",
+                "spotify",
+                "clock",
+                "paint",
+                "file explorer"
             ]):
                 action_id = "open_application"
 

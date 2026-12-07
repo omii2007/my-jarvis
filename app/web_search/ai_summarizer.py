@@ -35,10 +35,10 @@ class AIResearchSummarizer:
             if result.get("content", "").strip()
         ]
 
-        if len(usable_sources) < 3:
-            raise ValueError(
-                f"Only {len(usable_sources)} readable webpages found. "
-                "At least 3 are required."
+        if len(usable_sources) < 2:
+            raise RuntimeError(
+                f"Only {len(usable_sources)} readable sources found. "
+                "At least 2 sources are required."
             )
 
         source_context = []
@@ -57,9 +57,11 @@ CONTENT:
             )
 
         prompt = f"""
-You are a research assistant.
+You are a careful research analyst.
 
-Answer this question using ONLY the supplied webpage content.
+Your task is to produce a detailed, well-organized research report.
+
+Answer the research question using ONLY the supplied webpage content.
 
 QUESTION:
 {query}
@@ -67,38 +69,54 @@ QUESTION:
 SOURCES:
 {"".join(source_context)}
 
-RULES:
-1. Extract factual claims directly supported by the sources.
-2. Do not use pretrained knowledge.
-3. Do not invent dates, statistics, examples or names.
-4. Avoid duplicate claims.
-5. Each claim must identify the source numbers supporting it.
-6. If a claim is uncertain, omit it.
-7. Do not write a conclusion unsupported by the sources.
+RESEARCH INSTRUCTIONS:
+
+1. Identify every major topic and subtopic in the research question.
+2. Cover EACH major topic separately.
+3. Do not focus heavily on one topic while ignoring others.
+4. Provide detailed factual explanations, not just brief summaries.
+5. Include relevant dates, developments, technical details and examples when supported by sources.
+6. Explain how important technologies or developments work when the sources provide that information.
+7. Include future plans and stated objectives when supported by sources.
+8. Use multiple sources when available.
+9. Do not repeat the same information.
+10. Do not use pretrained knowledge or invent facts.
+11. Do not invent dates, statistics, examples or names.
+12. If information is unavailable, mention it in evidence_gaps.
+13. Every factual claim must include its supporting source numbers.
+14. Do not make unsupported predictions or conclusions.
+
+REPORT STRUCTURE:
+
+- Overview: Introduce the subject.
+- Key Concepts: Explain the important technologies and developments.
+- Applications and Importance: Explain practical uses and significance.
+- Evidence Gaps: Identify requested topics that the sources do not adequately cover.
+- Conclusion: Summarize the supported findings.
 
 Return ONLY valid JSON in this format:
 
 {{
     "overview": [
         {{
-            "text": "A factual statement supported by the sources.",
+            "text": "Detailed factual statement supported by sources.",
             "sources": [1, 2]
         }}
     ],
     "key_concepts": [
         {{
-            "text": "Another supported factual statement.",
-            "sources": [2]
+            "text": "Detailed explanation of an important concept.",
+            "sources": [1, 2]
         }}
     ],
     "applications": [
         {{
-            "text": "A supported application.",
+            "text": "Detailed explanation of an application or development.",
             "sources": [1, 3]
         }}
     ],
     "evidence_gaps": [
-        "A topic not adequately covered by the retrieved sources."
+        "A specific requested topic that is not adequately covered."
     ],
     "conclusion": [
         {{
@@ -108,8 +126,12 @@ Return ONLY valid JSON in this format:
     ]
 }}
 
-Every factual statement MUST have at least one source number.
-Use an empty list when a section has no supported information.
+IMPORTANT:
+- Cover every major topic in the question.
+- Prefer detailed explanations over short generic statements.
+- Every factual statement MUST have at least one valid source number.
+- Never invent supporting evidence.
+- Use empty lists when a section has no supported information.
 """
 
         payload = {
@@ -123,7 +145,9 @@ Use an empty list when a section has no supported information.
             "stream": False,
             "format": "json",
             "options": {
-                "temperature": 0
+                "temperature": 0,
+                "num_ctx": 8192,
+                "num_predict": 2048
             }
         }
 
@@ -132,8 +156,13 @@ Use an empty list when a section has no supported information.
             response = requests.post(
                 self.ollama_url,
                 json=payload,
-                timeout=180
+                timeout=600
             )
+            
+            if not response.ok:
+                print("\nOLLAMA SERVER ERROR:")
+                print(response.status_code)
+                print(response.text)
 
             response.raise_for_status()
 
@@ -221,6 +250,13 @@ Use an empty list when a section has no supported information.
                     )
 
                     accepted_claims += 1
+
+                # Remove empty or whitespace-only content.
+                section_items = [
+                    item.strip()
+                    for item in section_items
+                    if isinstance(item, str) and item.strip()
+                ]
 
                 # Only add sections that contain usable content.
                 if section_items:

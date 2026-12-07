@@ -28,14 +28,16 @@ class ComputerController:
             "notepad": "notepad.exe",
             "calculator": "calc.exe",
             "calc": "calc.exe",
-
             "chrome": "chrome.exe",
             "google chrome": "chrome.exe",
-
             "vscode": "code.exe",
             "vs code": "code.exe",
             "visual studio code": "code.exe",
-            "code editor": "code.exe"
+            "code editor": "code.exe",
+            "spotify": "Spotify.exe",
+            "clock": "ms-clock:",
+            "paint": "mspaint.exe",
+            "file explorer": "explorer.exe"
         }
 
         application = application.lower().strip()
@@ -46,27 +48,35 @@ class ComputerController:
         executable = applications[application]
 
         try:
+            if application == "clock":
+                subprocess.Popen(["explorer.exe", "ms-clock:"])
+                return True, "Opening clock."
+
             executable_path = shutil.which(executable)
 
-            if application == "chrome":
-                chrome_path = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-
+            if application in ["chrome", "google chrome"]:
+                chrome_path = (
+                    r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+                )
                 if Path(chrome_path).exists():
                     executable_path = chrome_path
-                    
-            if application == "vscode":
+
+            if application in [
+                "vscode", "vs code",
+                "visual studio code", "code editor"
+            ]:
                 vscode_path = str(
                     Path.home() /
                     "AppData/Local/Programs/Microsoft VS Code/Code.exe"
                 )
-
                 if Path(vscode_path).exists():
                     executable_path = vscode_path
+
             if executable_path:
                 subprocess.Popen([executable_path])
                 return True, f"Opening {application}."
 
-            if application in ["notepad", "calculator"]:
+            if application in ["notepad", "calculator", "paint", "file explorer"]:
                 subprocess.Popen([executable])
                 return True, f"Opening {application}."
 

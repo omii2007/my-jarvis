@@ -15,9 +15,7 @@ class TaskExecutor:
 
             action = step["action"]
             
-            print("DEBUG ACTION:", action)
-            print("DEBUG COMMAND:", step.get("command"))
-
+            
             if action == "unknown_action":
 
                 step["status"] = "failed"
@@ -63,7 +61,6 @@ class TaskExecutor:
 
                 continue
             
-            print("DEBUG REGISTERED TOOL:", self.tool_registry.get_tool(action))
 
             # Execute tool
             success, result = self.tool_registry.execute(
@@ -76,7 +73,7 @@ class TaskExecutor:
             results.append({
                 "action": action,
                 "status": step["status"],
-                "message": str(result)
+                "message": result
             })
 
         return results

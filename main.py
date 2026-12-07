@@ -6,6 +6,7 @@ import threading
 import urllib.request
 import urllib.error
 
+
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +26,9 @@ from app.agents.task_planner import TaskPlanner
 from app.agents.tool_registry import ToolRegistry
 from app.agents.task_executor import TaskExecutor
 from app.security.approval_manager import ApprovalManager
+from app.web_search.search_manager import SearchManager
+from app.web_search.ai_summarizer import AIResearchSummarizer
+from app.web_search.claim_verifier import ClaimVerifier
 
 
 # -----------------------------------------
@@ -191,6 +195,10 @@ class JarvisAI(QMainWindow):
 
         self.computer = ComputerController()
         self.content_writer = LinkedInContentWriter()
+        
+        self.search_manager = SearchManager()
+        self.research_summarizer = AIResearchSummarizer()
+        self.claim_verifier = ClaimVerifier()
 
         self.worker = None
         self.is_content_task = False
@@ -251,7 +259,11 @@ class JarvisAI(QMainWindow):
             "vscode": "vscode",
             "vs code": "vscode",
             "code editor": "vscode",
-            "visual studio code": "vscode"
+            "visual studio code": "vscode",
+            "spotify": "spotify",
+            "clock": "clock",
+            "paint": "paint",
+            "file explorer": "file explorer"
         }
 
         for name, application_id in applications.items():
@@ -307,6 +319,9 @@ class JarvisAI(QMainWindow):
         # Chat area
         self.chat = QTextEdit()
         self.chat.setReadOnly(True)
+        self.chat.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
         self.chat.setPlaceholderText("Your conversation with JARVIS will appear here...")
         self.chat.setStyleSheet("""
             QTextEdit {
@@ -514,28 +529,66 @@ class JarvisAI(QMainWindow):
 
     def research_topic(self, command):
 
-        messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You are JARVIS, a research assistant. "
-                    "Provide accurate, structured and useful "
-                    "explanations. Never invent facts or sources."
-                )
-            },
-            {
-                "role": "user",
-                "content": command
-            }
+        if not command or not command.strip():
+            raise ValueError("Please provide a research topic.")
+
+        # Step 1: Search the internet and read webpages.
+        results = self.search_manager.search(
+            command,
+            max_results=10,
+            max_pages=10
+        )
+
+        # Keep only sources with readable content.
+        usable_sources = [
+            result for result in results
+            if result.get("content", "").strip()
         ]
 
-        research = self.call_local_ai(messages)
+        if len(usable_sources) < 2:
+            raise RuntimeError(
+                f"Only {len(usable_sources)} readable sources found. "
+                "At least 2 sources are required."
+            )
 
-        if not research.strip():
-            raise RuntimeError("Research result is empty.")
+        # Step 2: Generate a research report using local Qwen.
+        summary = self.research_summarizer.summarize(
+            command,
+            usable_sources
+        )
 
-        return research
-    
+        if not summary or not summary.strip():
+            raise RuntimeError("Research report generation failed.")
+
+        # Step 3: Verify factual claims against retrieved sources.
+        verification = self.claim_verifier.verify(
+            summary,
+            usable_sources
+        )
+
+        report = verification.get("report", "")
+
+        if not report.strip():
+            raise RuntimeError("No verified research content was produced.")
+
+        # Step 4: Prepare source information for the GUI.
+        sources = []
+
+        for index, source in enumerate(usable_sources, start=1):
+
+            sources.append({
+                "number": index,
+                "title": source.get("title", "Untitled source"),
+                "url": source.get("url", "")
+            })
+
+        return {
+            "type": "research",
+            "report": report,
+            "sources": sources,
+            "verified_count": verification.get("verified_count", 0),
+            "rejected_count": verification.get("rejected_count", 0)
+        }
     
     
     # -------------------------------------
@@ -655,14 +708,68 @@ class JarvisAI(QMainWindow):
 
 
     def on_task_result(self, results):
+
         if not results:
             self.chat.append(
                 "<br><b style='color:#ff6464;'>JARVIS:</b> "
                 "I couldn't identify an executable task."
             )
-        else:
-            for result in results:
-                safe_result = html.escape(result["message"])
+            self.set_busy(False, "● TASK COMPLETED")
+            return
+
+        for result in results:
+
+            if result["status"] != "completed":
+                self.chat.append(
+                    "<br><b style='color:#ff6464;'>JARVIS:</b> "
+                    + html.escape(result["message"])
+                )
+                continue
+
+            message = result["message"]
+
+            # Display structured research results.
+            if isinstance(message, dict) and message.get("type") == "research":
+
+                report = message.get("report", "")
+
+                safe_report = html.escape(report).replace("\n", "<br>")
+
+                self.chat.append(
+                    "<br><b style='color:#35df91;'>JARVIS RESEARCH:</b><br>"
+                    + safe_report
+                )
+
+                self.chat.append(
+                    "<br><b style='color:#ffcc55;'>SOURCES:</b>"
+                )
+
+                for source in message.get("sources", []):
+
+                    title = html.escape(source.get("title", "Untitled source"))
+                    url = source.get("url", "")
+
+                    if url.startswith(("https://", "http://")):
+
+                        safe_url = html.escape(url, quote=True)
+
+                        self.chat.append(
+                            f"<br>[{source.get('number', '')}] "
+                            f"<a href='{safe_url}'>{title}</a>"
+                        )
+
+                    else:
+                        self.chat.append(f"<br>{title}")
+
+                self.chat.append(
+                    "<br><br><b>Verification:</b> "
+                    f"{message.get('verified_count', 0)} supported, "
+                    f"{message.get('rejected_count', 0)} rejected."
+                )
+
+            else:
+                safe_result = html.escape(str(message))
+
                 self.chat.append(
                     "<br><b style='color:#35df91;'>JARVIS:</b> "
                     + safe_result.replace("\n", "<br>")

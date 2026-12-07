@@ -395,6 +395,29 @@ class ClaimVerifier:
             if result["supported"]:
 
                 verified_paragraphs.append(paragraph)
+                
+                # Remove headings that have no supported content beneath them.
+        filtered_paragraphs = []
+
+        for index, paragraph in enumerate(verified_paragraphs):
+
+            if paragraph.startswith("#"):
+                has_content = False
+
+                for following in verified_paragraphs[index + 1:]:
+                    if following.startswith("#"):
+                        break
+
+                    has_content = True
+                    break
+
+                if has_content:
+                    filtered_paragraphs.append(paragraph)
+
+            else:
+                filtered_paragraphs.append(paragraph)
+
+        verified_paragraphs = filtered_paragraphs
 
         return {
             "report": "\n\n".join(verified_paragraphs),

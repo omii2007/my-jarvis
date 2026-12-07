@@ -12,12 +12,20 @@ class TaskUnderstanding:
 
     def understand(self, command):
 
+        if not command or not command.strip():
+            return {
+                "goal": "",
+                "intent": "unknown",
+                "platform": "none",
+                "actions": [],
+                "requires_approval": False,
+                "error": "Command cannot be empty."
+            }
+
         system_prompt = """
 You are the task understanding engine of JARVIS.
 
-Analyze the user's request and return ONLY valid JSON.
-
-Use this exact structure:
+Return ONLY valid JSON using this structure:
 
 {
     "goal": "What the user wants",
@@ -28,38 +36,16 @@ Use this exact structure:
 }
 
 RULES:
-
 1. Identify the user's actual goal.
 2. Break the goal into simple actions.
-3. Understand any topic or daily activity the user mentions.
-4. Never assume the topic is AI.
-5. Never invent personal experiences, achievements or facts.
-6. Creating, writing, generating and editing drafts
-   do not require approval.
-7. Publishing, sending messages and deleting files
-   require approval.
-8. NEVER add a publishing action unless the user
-   explicitly requests publishing.
-9. Asking to create a LinkedIn post means creating
-   a draft, NOT publishing it.
-10. Do not add unnecessary actions.
-11. If the request is ordinary conversation,
-    classify it as chat.
-12. Return valid JSON only.
-
-PUBLISHING EXAMPLES:
-
-User: Create a LinkedIn post about Python.
-Actions: Generate a LinkedIn draft.
-
-User: I learned Python today. Write a post about it.
-Actions: Generate a LinkedIn draft about learning Python.
-
-User: Publish my LinkedIn draft.
-Actions: Publish the LinkedIn draft.
-
-User: Help me improve my LinkedIn post.
-Actions: Review and improve the LinkedIn draft.
+3. Never assume the topic is AI.
+4. Never invent personal experiences or facts.
+5. Creating and editing drafts do not require approval.
+6. Publishing, sending messages and deleting files require approval.
+7. Never add publishing unless explicitly requested.
+8. Creating a LinkedIn post means creating a draft.
+9. Ordinary conversation must be classified as chat.
+10. Return valid JSON only.
 """
 
         data = {
@@ -75,7 +61,12 @@ Actions: Review and improve the LinkedIn draft.
                 }
             ],
             "stream": False,
-            "format": "json"
+            "format": "json",
+            "options": {
+                "temperature": 0,
+                "num_ctx": 4096,
+                "num_predict": 512
+            }
         }
 
         request = urllib.request.Request(
@@ -95,7 +86,13 @@ Actions: Review and improve the LinkedIn draft.
                 )
 
             ai_response = result["message"]["content"]
-            understanding = json.loads(ai_response)
+
+            try:
+                understanding = json.loads(ai_response)
+            except json.JSONDecodeError as error:
+                raise ValueError(
+                    f"Model returned invalid JSON: {error}"
+                )
 
             required_fields = [
                 "goal",
@@ -111,29 +108,17 @@ Actions: Review and improve the LinkedIn draft.
                         f"Missing required field: {field}"
                     )
 
-            if understanding["intent"] == "unknown":
-                understanding["intent"] = "task"
-
-            if understanding["intent"] not in ["chat", "task"]:
-                understanding["intent"] = "task"
-
             if not isinstance(understanding["actions"], list):
                 raise ValueError("Actions must be a list")
 
             command_lower = command.lower()
 
-            # Detect explicit publishing requests while respecting negative intent.
             negative_publishing_phrases = [
-                "don't publish",
-                "do not publish",
-                "dont publish",
-                "never publish",
-                "don't post",
-                "do not post",
-                "dont post",
-                "never post",
-                "don't upload",
-                "do not upload",
+                "don't publish", "do not publish",
+                "dont publish", "never publish",
+                "don't post", "do not post",
+                "dont post", "never post",
+                "don't upload", "do not upload",
                 "dont upload"
             ]
 
@@ -149,14 +134,12 @@ Actions: Review and improve the LinkedIn draft.
                     for phrase in [
                         "publish",
                         "post it",
-                        "publish it",
                         "share it publicly",
                         "upload it"
                     ]
                 )
             )
 
-            # Never allow the AI to invent publishing permission.
             if not publishing_requested:
                 understanding["actions"] = [
                     action
@@ -172,9 +155,9 @@ Actions: Review and improve the LinkedIn draft.
                         ]
                     )
                 ]
-                
-            
-                        # Deterministic handling of application launch commands.
+
+            # Detect application launch commands.
+
             application_names = [
                 "notepad",
                 "calculator",
@@ -182,7 +165,11 @@ Actions: Review and improve the LinkedIn draft.
                 "vscode",
                 "code editor",
                 "vs code",
-                "visual studio code"
+                "visual studio code",
+                "spotify",
+                "clock",
+                "paint",
+                "file explorer"
             ]
 
             requested_application = next(
@@ -203,8 +190,8 @@ Actions: Review and improve the LinkedIn draft.
                     f"Open {requested_application}"
                 ]
 
+            # Detect LinkedIn draft commands.
 
-            # Deterministic handling of LinkedIn draft commands.
             is_linkedin_draft_request = (
                 "linkedin" in command_lower
                 and any(
@@ -217,7 +204,6 @@ Actions: Review and improve the LinkedIn draft.
 
                 understanding["intent"] = "task"
 
-                # Review takes priority over improvement.
                 if any(word in command_lower for word in [
                     "review", "check", "analyze", "evaluate"
                 ]):
@@ -244,9 +230,6 @@ Actions: Review and improve the LinkedIn draft.
                         f"Generate a LinkedIn draft based on: {command}"
                     ]
 
-            # Approval is determined by explicit user intent,
-            # not by the language model's prediction.
-
             understanding["requires_approval"] = (
                 publishing_requested
                 or (
@@ -261,6 +244,12 @@ Actions: Review and improve the LinkedIn draft.
                     )
                 )
             )
+
+            if understanding["intent"] not in ["chat", "task"]:
+                understanding["intent"] = "task"
+                
+            if understanding["intent"] == "chat":
+                understanding["platform"] = "none"
 
             return understanding
 
