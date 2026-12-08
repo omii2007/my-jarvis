@@ -565,7 +565,6 @@ class JarvisAI(QMainWindow):
             summary,
             usable_sources
         )
-
         report = verification.get("report", "")
 
         if not report.strip():
